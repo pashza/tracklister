@@ -1,12 +1,25 @@
 import type { ParsedTrack } from './parse'
 
+export type MatchConfidence = 'high' | 'medium' | 'low' | 'none'
+
+export type YoutubeCandidate = {
+  url: string
+  title: string
+  author: string
+  duration: string | null
+  confidence: Exclude<MatchConfidence, 'none'>
+}
+
 export type TrackLinks = {
   displayArtist: string
   displayTitle: string
   youtube: string | null
   youtubeTitle: string | null
+  youtubeConfidence: MatchConfidence
+  youtubeOptions: YoutubeCandidate[]
   spotify: string | null
   artwork: string | null
+  userPicked?: boolean
 }
 
 type ProgressEvent = {

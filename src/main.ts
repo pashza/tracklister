@@ -57,6 +57,7 @@ const copyAllBtn = document.querySelector<HTMLButtonElement>('#copy-all')!
 
 let latestResults: TrackLinks[] = []
 let runId = 0
+const expandedSwitchers = new Set<number>()
 
 function setStatus(message: string) {
   statusEl.textContent = message
@@ -78,10 +79,46 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;')
 }
 
+function renderMatchDropdown(result: TrackLinks, index: number): string {
+  const optionsHtml: string[] = []
+  const isNoneSelected = result.youtube === null
+
+  if (isNoneSelected) {
+    const label = result.userPicked
+      ? 'None (skipped)'
+      : 'No confident match — pick an option…'
+    optionsHtml.push(`<option value="" selected>${escapeHtml(label)}</option>`)
+  }
+
+  result.youtubeOptions.forEach((opt, optIdx) => {
+    const selected = result.youtube === opt.url ? ' selected' : ''
+    const authorPart = opt.author ? ` — ${opt.author}` : ''
+    const durationPart = opt.duration ? ` (${opt.duration})` : ''
+    const label = `${opt.title}${authorPart}${durationPart}`
+    optionsHtml.push(`<option value="${optIdx}"${selected}>${escapeHtml(label)}</option>`)
+  })
+
+  if (!isNoneSelected) {
+    optionsHtml.push(`<option value="">None (skip this track)</option>`)
+  }
+
+  return `<select class="match-select" data-index="${index}" aria-label="Choose YouTube match">${optionsHtml.join('')}</select>`
+}
+
 function renderResultItem(result: TrackLinks, index: number): HTMLLIElement {
   const li = document.createElement('li')
   li.className = 'result'
-  if (!hasAnyLink(result)) li.classList.add('missing')
+  const options = result.youtubeOptions ?? []
+  const isUnsure =
+    !result.userPicked &&
+    (result.youtubeConfidence === 'medium' || result.youtubeConfidence === 'low') &&
+    options.length > 0
+
+  if (isUnsure) {
+    li.classList.add('unsure')
+  } else if (!hasAnyLink(result) && options.length === 0) {
+    li.classList.add('missing')
+  }
 
   const art = result.artwork
     ? `<img class="art" src="${result.artwork}" alt="" width="48" height="48" loading="lazy" />`
@@ -102,23 +139,49 @@ function renderResultItem(result: TrackLinks, index: number): HTMLLIElement {
   }
 
   if (chips.length === 0) {
-    chips.push(`<span class="chip disabled">No link found</span>`)
+    const emptyLabel = options.length > 0 ? 'Pick a match' : 'No link found'
+    chips.push(`<span class="chip disabled">${emptyLabel}</span>`)
   } else {
     chips.push(`<button type="button" class="chip copy-one" data-index="${index}" title="Copy this track’s link">
       Copy
     </button>`)
   }
 
-  const note = result.youtubeTitle
-    ? `<p class="note">${escapeHtml(result.youtubeTitle)}</p>`
+  const badge = isUnsure
+    ? `<span class="badge unsure">${result.youtubeConfidence === 'medium' ? 'Check match' : 'Unsure match'}</span>`
     : ''
+
+  const artistHtml = result.displayArtist
+    ? `<p class="artist">${escapeHtml(result.displayArtist)}</p>`
+    : ''
+
+  const showDropdown =
+    options.length > 0 &&
+    (result.youtubeConfidence === 'medium' ||
+      result.youtubeConfidence === 'low' ||
+      Boolean(result.userPicked) ||
+      expandedSwitchers.has(index))
+
+  let matchControl = ''
+  if (showDropdown) {
+    matchControl = renderMatchDropdown(result, index)
+  } else if (result.youtubeTitle) {
+    const changeBtn =
+      options.length > 1
+        ? `<button type="button" class="switch-btn" data-index="${index}">Change</button>`
+        : ''
+    matchControl = `<div class="note-row"><p class="note">${escapeHtml(result.youtubeTitle)}</p>${changeBtn}</div>`
+  }
 
   li.innerHTML = `
     ${art}
     <div class="meta">
-      <p class="title">${escapeHtml(result.displayTitle)}</p>
-      <p class="artist">${escapeHtml(result.displayArtist)}</p>
-      ${note}
+      <div class="title-row">
+        <p class="title">${escapeHtml(result.displayTitle)}</p>
+        ${badge}
+      </div>
+      ${artistHtml}
+      ${matchControl}
     </div>
     <div class="links">
       ${chips.join('')}
@@ -127,10 +190,26 @@ function renderResultItem(result: TrackLinks, index: number): HTMLLIElement {
   return li
 }
 
+function updateDoneStatus() {
+  const found = latestResults.filter(hasAnyLink).length
+  const toReview = latestResults.filter(
+    (r) =>
+      !r.userPicked &&
+      (r.youtubeConfidence === 'medium' || r.youtubeConfidence === 'low') &&
+      (r.youtubeOptions?.length ?? 0) > 0,
+  ).length
+  if (toReview > 0) {
+    setStatus(`Done — ${found} of ${latestResults.length} links found (${toReview} to review).`)
+  } else {
+    setStatus(`Done — ${found} of ${latestResults.length} links found.`)
+  }
+}
+
 function resetResults() {
   resultsEl.innerHTML = ''
   resultsSection.hidden = true
   latestResults = []
+  expandedSwitchers.clear()
 }
 
 async function findLinks() {
@@ -146,6 +225,7 @@ async function findLinks() {
   resultsSection.hidden = false
   resultsEl.innerHTML = ''
   latestResults = []
+  expandedSwitchers.clear()
   setStatus(`Looking up 0 / ${tracks.length}…`)
 
   try {
@@ -157,8 +237,7 @@ async function findLinks() {
     })
 
     if (currentRun !== runId) return
-    const found = latestResults.filter(hasAnyLink).length
-    setStatus(`Done — ${found} of ${latestResults.length} links found.`)
+    updateDoneStatus()
   } catch (error) {
     if (currentRun !== runId) return
     const message = error instanceof Error ? error.message : 'Unknown error'
@@ -203,12 +282,58 @@ copyAllBtn.addEventListener('click', () => {
 resultsEl.addEventListener('click', (event) => {
   const target = event.target
   if (!(target instanceof Element)) return
+
+  const switchBtn = target.closest<HTMLButtonElement>('button.switch-btn')
+  if (switchBtn) {
+    const index = Number(switchBtn.dataset.index)
+    const result = latestResults[index]
+    const existing = resultsEl.children[index]
+    if (!result || !existing) return
+    expandedSwitchers.add(index)
+    const replacement = renderResultItem(result, index)
+    resultsEl.replaceChild(replacement, existing)
+    replacement.querySelector<HTMLSelectElement>('select.match-select')?.focus()
+    return
+  }
+
   const button = target.closest<HTMLButtonElement>('button.copy-one')
   if (!button) return
   const index = Number(button.dataset.index)
   const result = latestResults[index]
   if (!result) return
   void copyText(formatDirectLinks([result]), 'link')
+})
+
+resultsEl.addEventListener('change', (event) => {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement) || !target.classList.contains('match-select')) {
+    return
+  }
+  const index = Number(target.dataset.index)
+  const result = latestResults[index]
+  const existing = resultsEl.children[index]
+  if (!result || !existing) return
+
+  const val = target.value
+  if (val === '') {
+    result.youtube = null
+    result.youtubeTitle = null
+    result.userPicked = true
+  } else {
+    const chosen = result.youtubeOptions?.[Number(val)]
+    if (!chosen) return
+    result.youtube = chosen.url
+    result.youtubeTitle = chosen.title
+    result.userPicked = true
+  }
+
+  const replacement = renderResultItem(result, index)
+  resultsEl.replaceChild(replacement, existing)
+  replacement.querySelector<HTMLSelectElement>('select.match-select')?.focus()
+
+  if (!findBtn.disabled) {
+    updateDoneStatus()
+  }
 })
 
 tracklistEl.addEventListener('keydown', (event) => {

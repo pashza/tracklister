@@ -307,6 +307,42 @@ textarea::placeholder {
   opacity: 0.72;
 }
 
+.result.unsure {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.title-row .title {
+  min-width: 0;
+}
+
+.badge.unsure {
+  flex: none;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.note-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  min-width: 0;
+}
+
 .note {
   margin: 0.25rem 0 0;
   color: var(--muted);
@@ -314,6 +350,56 @@ textarea::placeholder {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.note-row .note {
+  margin: 0;
+  min-width: 0;
+}
+
+.switch-btn {
+  flex: none;
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+  background: transparent;
+  color: var(--teal);
+  font: 500 0.72rem/1.2 var(--font-body);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.switch-btn:hover {
+  border-color: color-mix(in srgb, var(--teal) 50%, var(--line));
+  background: rgba(126, 200, 184, 0.08);
+}
+
+.match-select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-top: 0.45rem;
+  padding: 0.38rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--ink);
+  font: 500 0.8rem/1.35 var(--font-body);
+  text-overflow: ellipsis;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.match-select:focus {
+  border-color: color-mix(in srgb, var(--teal) 55%, transparent);
+  box-shadow: 0 0 0 3px rgba(126, 200, 184, 0.15);
+}
+
+.match-select option {
+  background: var(--bg-elevated);
+  color: var(--ink);
 }
 
 .chip {

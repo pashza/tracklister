@@ -17,7 +17,18 @@ const NAMED_SECTION_RE = /^.+\b(?:guest\s+)?(?:mix|set|playlist|tracklist|episod
 /** Bare section label ending with a colon and nothing after. */
 const COLON_LABEL_RE = /^.+:\s*$/
 
-const NUMBER_PREFIX_RE = /^\s*(?:\d{1,3}[\.\)\-:]\s*|\d{1,3}\s+|\(\d{1,3}\)\s*)/
+const NUMBER_PREFIX_RE =
+  /^\s*(?:\d{1,3}[\.\)]\s*|\d{1,3}[-:]\s+|\(\d{1,3}\)\s*|\[\d{1,3}\]\s*|\d{1,3}\s+)/
+
+const TIMESTAMP_PREFIX_RE =
+  /^\s*[\[\(]?(?:\d{1,2}:)?\d{1,2}:\d{2}[\]\)]?\s*(?:[-–—:|•]\s*|\s+)/
+
+const TRAILING_BRACKET_TIMESTAMP_RE = /\s*[\[\(](?:\d{1,2}:)?\d{1,2}:\d{2}[\]\)]\s*$/
+
+const STATUS_TAG_RE =
+  /\s*[\(\[]\s*(?:unr|unreleased|promo|dubplate|white\s*label|free\s*(?:dl|download)|out\s+(?:now|soon)|forthcoming[^)\]]*|id)\s*[\)\]]/gi
+
+const TRAILING_UNR_RE = /\s+(?:unr|unreleased)\s*$/i
 
 /** Orphan remix / version lines meant to continue the previous track. */
 const CONTINUATION_RE = /^\([^)]+\)\.?$/
@@ -77,13 +88,19 @@ function splitArtistTitle(line: string): { artist: string | null; title: string 
   return null
 }
 
+function cleanForQuery(value: string): string {
+  return clean(value.replace(STATUS_TAG_RE, '').replace(TRAILING_UNR_RE, ''))
+}
+
 function makeTrack(artist: string | null, title: string): ParsedTrack {
   const cleanArtist = artist ? clean(artist) : null
   const cleanTitle = stripLabelSuffix(title)
+  const queryTitle = cleanForQuery(cleanTitle) || cleanTitle
+  const queryArtist = cleanArtist ? cleanForQuery(cleanArtist) : null
   return {
     artist: cleanArtist,
     title: cleanTitle,
-    query: cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle,
+    query: queryArtist ? `${queryArtist} ${queryTitle}` : queryTitle,
   }
 }
 
@@ -108,11 +125,39 @@ export function parseTracklist(text: string): ParsedTrack[] {
       continue
     }
 
-    line = line.replace(NUMBER_PREFIX_RE, '').trim()
+    let hadPrefix = false
+    let strippedTimestamp = false
+
+    const tsFirst = line.match(TIMESTAMP_PREFIX_RE)
+    if (tsFirst) {
+      line = line.slice(tsFirst[0].length).trim()
+      hadPrefix = true
+      strippedTimestamp = true
+    }
+
+    const numMatch = line.match(NUMBER_PREFIX_RE)
+    if (numMatch) {
+      line = line.slice(numMatch[0].length).trim()
+      hadPrefix = true
+    }
+
+    if (!strippedTimestamp) {
+      const tsSecond = line.match(TIMESTAMP_PREFIX_RE)
+      if (tsSecond) {
+        line = line.slice(tsSecond[0].length).trim()
+        hadPrefix = true
+      }
+    }
+
+    if (TRAILING_BRACKET_TIMESTAMP_RE.test(line)) {
+      line = line.replace(TRAILING_BRACKET_TIMESTAMP_RE, '').trim()
+      hadPrefix = true
+    }
+
     if (!line || looksLikeSectionOrHeader(line)) continue
     if (CONTINUATION_RE.test(line)) continue
 
-    const split = splitArtistTitle(line)
+    const split = splitArtistTitle(line) ?? (hadPrefix ? { artist: null, title: clean(line) } : null)
     if (!split) continue
 
     const track = makeTrack(split.artist, split.title)
