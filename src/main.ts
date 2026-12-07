@@ -1,4 +1,13 @@
 import './style.css'
+import {
+  addHistoryEntry,
+  clearHistory,
+  deleteHistoryEntry,
+  formatHistoryTime,
+  loadHistory,
+  updateHistoryEntryResults,
+  type HistoryEntry,
+} from './history'
 import { parseTracklist } from './parse'
 import {
   formatDirectLinks,
@@ -44,6 +53,19 @@ app.innerHTML = `
       </div>
       <ol class="results" id="results"></ol>
     </section>
+
+    <section class="history-section" id="history-section" hidden aria-label="Search history">
+      <div class="results-header">
+        <div class="history-heading">
+          <h2>History</h2>
+          <span class="history-count" id="history-count"></span>
+        </div>
+        <div class="actions compact">
+          <button type="button" class="btn ghost small" id="clear-history">Clear history</button>
+        </div>
+      </div>
+      <ul class="history-list" id="history-list"></ul>
+    </section>
   </main>
 `
 
@@ -54,10 +76,16 @@ const statusEl = document.querySelector<HTMLParagraphElement>('#status')!
 const resultsSection = document.querySelector<HTMLElement>('#results-section')!
 const resultsEl = document.querySelector<HTMLOListElement>('#results')!
 const copyAllBtn = document.querySelector<HTMLButtonElement>('#copy-all')!
+const historySection = document.querySelector<HTMLElement>('#history-section')!
+const historyListEl = document.querySelector<HTMLUListElement>('#history-list')!
+const historyCountEl = document.querySelector<HTMLSpanElement>('#history-count')!
+const clearHistoryBtn = document.querySelector<HTMLButtonElement>('#clear-history')!
 
 let latestResults: TrackLinks[] = []
 let runId = 0
 const expandedSwitchers = new Set<number>()
+let historyEntries: HistoryEntry[] = loadHistory()
+let activeHistoryId: string | null = null
 
 function setStatus(message: string) {
   statusEl.textContent = message
@@ -205,15 +233,77 @@ function updateDoneStatus() {
   }
 }
 
+function renderHistory() {
+  if (historyEntries.length === 0) {
+    historySection.hidden = true
+    historyListEl.innerHTML = ''
+    return
+  }
+
+  historySection.hidden = false
+  historyCountEl.textContent = String(historyEntries.length)
+
+  const itemsHtml = historyEntries.map((entry) => {
+    const trackCount = entry.results.length
+    const foundCount = entry.results.filter(hasAnyLink).length
+    const isActive = entry.id === activeHistoryId ? ' active' : ''
+    const copyBtn =
+      foundCount > 0
+        ? `<button type="button" class="chip history-copy" data-id="${escapeHtml(entry.id)}" title="Copy links from this search">Copy</button>`
+        : ''
+
+    return `
+      <li class="history-item${isActive}">
+        <button type="button" class="history-open" data-id="${escapeHtml(entry.id)}">
+          <span class="history-label">${escapeHtml(entry.label)}</span>
+          <span class="history-meta">${trackCount} ${trackCount === 1 ? 'track' : 'tracks'} · ${foundCount} ${foundCount === 1 ? 'link' : 'links'} · ${escapeHtml(formatHistoryTime(entry.createdAt))}</span>
+        </button>
+        <div class="history-actions">
+          ${copyBtn}
+          <button type="button" class="chip history-delete" data-id="${escapeHtml(entry.id)}" aria-label="Delete from history" title="Remove from history">&times;</button>
+        </div>
+      </li>
+    `
+  })
+
+  historyListEl.innerHTML = itemsHtml.join('')
+}
+
+function restoreHistoryEntry(entry: HistoryEntry) {
+  runId += 1
+  findBtn.disabled = false
+  activeHistoryId = entry.id
+  tracklistEl.value = entry.rawText
+
+  latestResults =
+    typeof structuredClone === 'function'
+      ? structuredClone(entry.results)
+      : (JSON.parse(JSON.stringify(entry.results)) as TrackLinks[])
+  expandedSwitchers.clear()
+  resultsSection.hidden = false
+  resultsEl.innerHTML = ''
+
+  latestResults.forEach((result, index) => {
+    resultsEl.appendChild(renderResultItem(result, index))
+  })
+
+  updateDoneStatus()
+  renderHistory()
+  resultsSection.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
+
 function resetResults() {
   resultsEl.innerHTML = ''
   resultsSection.hidden = true
   latestResults = []
   expandedSwitchers.clear()
+  activeHistoryId = null
+  renderHistory()
 }
 
 async function findLinks() {
-  const tracks = parseTracklist(tracklistEl.value)
+  const rawText = tracklistEl.value
+  const tracks = parseTracklist(rawText)
   if (tracks.length === 0) {
     setStatus('Paste at least one track (Artist: Title or Artist - Title).')
     resetResults()
@@ -226,6 +316,8 @@ async function findLinks() {
   resultsEl.innerHTML = ''
   latestResults = []
   expandedSwitchers.clear()
+  activeHistoryId = null
+  renderHistory()
   setStatus(`Looking up 0 / ${tracks.length}…`)
 
   try {
@@ -237,6 +329,12 @@ async function findLinks() {
     })
 
     if (currentRun !== runId) return
+    if (latestResults.length > 0) {
+      const saved = addHistoryEntry(rawText, latestResults)
+      activeHistoryId = saved.entry.id
+      historyEntries = saved.entries
+      renderHistory()
+    }
     updateDoneStatus()
   } catch (error) {
     if (currentRun !== runId) return
@@ -334,7 +432,55 @@ resultsEl.addEventListener('change', (event) => {
   if (!findBtn.disabled) {
     updateDoneStatus()
   }
+
+  if (activeHistoryId) {
+    historyEntries = updateHistoryEntryResults(activeHistoryId, latestResults)
+    renderHistory()
+  }
 })
+
+historyListEl.addEventListener('click', (event) => {
+  const target = event.target
+  if (!(target instanceof Element)) return
+
+  const openBtn = target.closest<HTMLButtonElement>('button.history-open')
+  if (openBtn) {
+    const entry = historyEntries.find((item) => item.id === openBtn.dataset.id)
+    if (entry) restoreHistoryEntry(entry)
+    return
+  }
+
+  const copyBtn = target.closest<HTMLButtonElement>('button.history-copy')
+  if (copyBtn) {
+    const entry = historyEntries.find((item) => item.id === copyBtn.dataset.id)
+    if (!entry) return
+    const text = formatDirectLinks(entry.results)
+    const count = text ? text.split('\n').length : 0
+    void copyText(text, `${count} direct links`)
+    return
+  }
+
+  const deleteBtn = target.closest<HTMLButtonElement>('button.history-delete')
+  if (deleteBtn && deleteBtn.dataset.id) {
+    const id = deleteBtn.dataset.id
+    historyEntries = deleteHistoryEntry(id)
+    if (activeHistoryId === id) {
+      activeHistoryId = null
+    }
+    renderHistory()
+  }
+})
+
+clearHistoryBtn.addEventListener('click', () => {
+  if (!window.confirm('Clear all saved search history?')) return
+  clearHistory()
+  historyEntries = []
+  activeHistoryId = null
+  renderHistory()
+  setStatus('Search history cleared.')
+})
+
+renderHistory()
 
 tracklistEl.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
